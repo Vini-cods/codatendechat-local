@@ -74,6 +74,8 @@ const WhatsAppModal = ({ open, onClose, whatsAppId }) => {
     isDefault: false,
     token: "",
     provider: "beta",
+    gupshupPhoneNumber: "",
+    gupshupApiKey: "",
     //timeSendQueue: 0,
     //sendIdQueue: 0,
     expiresInactiveMessage: "",
@@ -97,7 +99,18 @@ const WhatsAppModal = ({ open, onClose, whatsAppId }) => {
           
           const { data } = await api.get(`whatsapp/${whatsAppId}?session=0`);
 
-          setWhatsApp(data);
+          // Parsear credenciais Gupshup se existirem
+          let gupshupPhoneNumber = "";
+          let gupshupApiKey = "";
+          if (data.provider === "gupshup" && data.session) {
+            try {
+              const creds = JSON.parse(data.session);
+              gupshupPhoneNumber = creds.phoneNumber || "";
+              gupshupApiKey = creds.apiKey || "";
+            } catch {}
+          }
+
+          setWhatsApp({ ...data, gupshupPhoneNumber, gupshupApiKey });
           setSelectedPrompt( data.promptId );
 
           const whatsQueueIds = data.queues?.map((queue) => queue.id);
@@ -137,8 +150,21 @@ const WhatsAppModal = ({ open, onClose, whatsAppId }) => {
       ...values, queueIds: selectedQueueIds, transferQueueId: selectedQueueId,
       promptId: selectedPrompt ? selectedPrompt : null
     };
+
+    // Serializar credenciais Gupshup no campo session
+    if (values.provider === "gupshup") {
+      whatsappData.session = JSON.stringify({
+        phoneNumber: values.gupshupPhoneNumber,
+        apiKey: values.gupshupApiKey,
+      });
+    }
+
     delete whatsappData["queues"];
-    delete whatsappData["session"];
+    delete whatsappData["gupshupPhoneNumber"];
+    delete whatsappData["gupshupApiKey"];
+    if (values.provider !== "gupshup") {
+      delete whatsappData["session"];
+    }
 
     try {
       if (whatsAppId) {
@@ -315,6 +341,44 @@ const WhatsAppModal = ({ open, onClose, whatsAppId }) => {
                     margin="dense"
                   />
                 </div>
+
+                {/* Seletor de Provider */}
+                <FormControl margin="dense" variant="outlined" fullWidth>
+                  <InputLabel>Tipo de Conexão</InputLabel>
+                  <Field as={Select} name="provider" label="Tipo de Conexão">
+                    <MenuItem value="beta">WhatsApp (Baileys)</MenuItem>
+                    <MenuItem value="gupshup">Gupshup</MenuItem>
+                  </Field>
+                </FormControl>
+
+                {/* Campos exclusivos do Gupshup */}
+                {values.provider === "gupshup" && (
+                  <>
+                    <div>
+                      <Field
+                        as={TextField}
+                        label="Gupshup — Número do Telefone"
+                        fullWidth
+                        name="gupshupPhoneNumber"
+                        placeholder="Ex: 5511999999999"
+                        variant="outlined"
+                        margin="dense"
+                        helperText="Número cadastrado no Gupshup (somente dígitos)"
+                      />
+                    </div>
+                    <div>
+                      <Field
+                        as={TextField}
+                        label="Gupshup — API Key"
+                        fullWidth
+                        name="gupshupApiKey"
+                        variant="outlined"
+                        margin="dense"
+                        helperText="Chave de API encontrada no painel Gupshup"
+                      />
+                    </div>
+                  </>
+                )}
                 <QueueSelect
                   selectedQueueIds={selectedQueueIds}
                   onChange={(selectedIds) => handleChangeQueue(selectedIds)}

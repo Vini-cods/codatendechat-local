@@ -5,15 +5,10 @@ import * as Sentry from "@sentry/node";
 import { isNil, isNull, head } from "lodash";
 import { extension as mimeExtension } from "mime-types";
 
-import {
-  downloadMediaMessage,
-  extractMessageContent,
-  getContentType,
-  jidNormalizedUser,
+import type {
   MessageUpsertType,
   proto,
   WAMessage,
-  WAMessageStubType,
   WAMessageUpdate,
   WASocket
 } from "@whiskeysockets/baileys";
@@ -62,6 +57,42 @@ const request = require("request");
 
 const fs = require("fs");
 
+/**
+ * Baileys nas versões novas é ESM.
+ * Como este backend está em CommonJS, não podemos importar valores do Baileys no topo do arquivo.
+ * Este loader usa import() real em runtime para evitar o erro ERR_REQUIRE_ESM.
+ */
+let downloadMediaMessage: any;
+let extractMessageContent: any;
+let getContentType: any;
+let jidNormalizedUser: any;
+let WAMessageStubType: any;
+
+const dynamicImport = new Function(
+  "modulePath",
+  "return import(modulePath)"
+) as (modulePath: string) => Promise<any>;
+
+let baileysLoadPromise: Promise<void> | null = null;
+
+const loadBaileys = async (): Promise<void> => {
+  if (downloadMediaMessage && extractMessageContent && getContentType && jidNormalizedUser && WAMessageStubType) {
+    return;
+  }
+
+  if (!baileysLoadPromise) {
+    baileysLoadPromise = dynamicImport("@whiskeysockets/baileys").then(baileys => {
+      downloadMediaMessage = baileys.downloadMediaMessage;
+      extractMessageContent = baileys.extractMessageContent;
+      getContentType = baileys.getContentType;
+      jidNormalizedUser = baileys.jidNormalizedUser;
+      WAMessageStubType = baileys.WAMessageStubType;
+    });
+  }
+
+  await baileysLoadPromise;
+};
+
 type Session = WASocket & {
   id?: number;
   store?: Store;
@@ -92,6 +123,10 @@ export const isNumeric = (value: string) => /^-?\d+$/.test(value);
 const writeFileAsync = promisify(writeFile);
 
 const getTypeMessage = (msg: proto.IWebMessageInfo): string => {
+  if (!getContentType) {
+    throw new Error("Baileys ainda não foi carregado. Chame await loadBaileys() antes de processar mensagens.");
+  }
+
   return getContentType(msg.message);
 };
 
@@ -236,6 +271,8 @@ export const sendMessageImage = async (
   url: string,
   caption: string
 ) => {
+  await loadBaileys();
+
   let sentMessage;
   try {
     sentMessage = await wbot.sendMessage(
@@ -270,6 +307,8 @@ export const sendMessageLink = async (
   url: string,
   caption: string
 ) => {
+  await loadBaileys();
+
   let sentMessage;
   try {
     sentMessage = await wbot.sendMessage(
@@ -469,6 +508,8 @@ const getContactMessage = async (msg: proto.IWebMessageInfo, wbot: Session) => {
 };
 
 const downloadMedia = async (msg: proto.IWebMessageInfo) => {
+  await loadBaileys();
+
   let buffer;
   try {
     buffer = await downloadMediaMessage(msg, "buffer", {});
@@ -846,6 +887,8 @@ const verifyMediaMessage = async (
   ticket: Ticket,
   contact: Contact
 ): Promise<Message> => {
+  await loadBaileys();
+
   const io = getIO();
   const quotedMsg = await verifyQuotedMessage(msg);
   const media = await downloadMedia(msg);
@@ -936,6 +979,8 @@ export const verifyMessage = async (
   ticket: Ticket,
   contact: Contact
 ) => {
+  await loadBaileys();
+
   const io = getIO();
   const quotedMsg = await verifyQuotedMessage(msg);
   const body = getBodyMessage(msg);
@@ -1740,6 +1785,8 @@ const handleMessage = async (
   wbot: Session,
   companyId: number
 ): Promise<void> => {
+  await loadBaileys();
+
   let mediaSent: Message | undefined;
 
   if (!isValidMsg(msg)) return;
@@ -2292,6 +2339,7 @@ const wbotMessageListener = async (
   companyId: number
 ): Promise<void> => {
   try {
+    await loadBaileys();
     wbot.ev.on("messages.upsert", async (messageUpsert: ImessageUpsert) => {
       const messages = messageUpsert.messages
         .filter(filterMessages)

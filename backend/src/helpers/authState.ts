@@ -3,7 +3,7 @@ import type {
   AuthenticationState,
   SignalDataTypeMap
 } from "@whiskeysockets/baileys";
-import { BufferJSON, initAuthCreds, proto } from "@whiskeysockets/baileys";
+
 import Whatsapp from "../models/Whatsapp";
 
 const KEY_MAP: { [T in keyof SignalDataTypeMap]: string } = {
@@ -17,11 +17,15 @@ const KEY_MAP: { [T in keyof SignalDataTypeMap]: string } = {
 
 const authState = async (
   whatsapp: Whatsapp
-): Promise<{ state: AuthenticationState; saveState: () => void }> => {
+): Promise<{ state: AuthenticationState; saveState: () => Promise<void> }> => {
+  const baileys = await import("@whiskeysockets/baileys");
+
+  const { BufferJSON, initAuthCreds, proto } = baileys;
+
   let creds: AuthenticationCreds;
   let keys: any = {};
 
-  const saveState = async () => {
+  const saveState = async (): Promise<void> => {
     try {
       await whatsapp.update({
         session: JSON.stringify({ creds, keys }, BufferJSON.replacer, 0)
@@ -30,8 +34,6 @@ const authState = async (
       console.log(error);
     }
   };
-
-  // const getSessionDatabase = await whatsappById(whatsapp.id);
 
   if (whatsapp.session && whatsapp.session !== null) {
     const result = JSON.parse(whatsapp.session, BufferJSON.reviver);
@@ -48,28 +50,35 @@ const authState = async (
       keys: {
         get: (type, ids) => {
           const key = KEY_MAP[type];
+
           return ids.reduce((dict: any, id) => {
             let value = keys[key]?.[id];
+
             if (value) {
               if (type === "app-state-sync-key") {
                 value = proto.Message.AppStateSyncKeyData.fromObject(value);
               }
+
               dict[id] = value;
             }
+
             return dict;
           }, {});
         },
+
         set: (data: any) => {
-          // eslint-disable-next-line no-restricted-syntax, guard-for-in
           for (const i in data) {
             const key = KEY_MAP[i as keyof SignalDataTypeMap];
+
             keys[key] = keys[key] || {};
             Object.assign(keys[key], data[i]);
           }
+
           saveState();
         }
       }
     },
+
     saveState
   };
 };

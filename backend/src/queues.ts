@@ -842,6 +842,7 @@ export async function startQueueProcess() {
 
   logger.info("[🏁] - Iniciando processamento de filas");
 
+  // ✔️ filas simples (1 handler cada)
   messageQueue.process("SendMessage", handleSendMessage);
 
   scheduleMonitor.process("Verify", handleVerifySchedules);
@@ -850,52 +851,53 @@ export async function startQueueProcess() {
 
   userMonitor.process("VerifyLoginStatus", handleLoginStatus);
 
+  // 🔥 CORREÇÃO PRINCIPAL (um único handler para campaignQueue)
+  campaignQueue.process(async (job) => {
+    switch (job.name) {
 
-  campaignQueue.process("VerifyCampaigns", 1, handleVerifyCampaigns);
+      case "VerifyCampaigns":
+        return handleVerifyCampaigns(job);
 
-  campaignQueue.process("ProcessCampaign", 1, handleProcessCampaign);
+      case "ProcessCampaign":
+        return handleProcessCampaign(job);
 
-  campaignQueue.process("PrepareContact", 1, handlePrepareContact);
+      case "PrepareContact":
+        return handlePrepareContact(job);
 
-  campaignQueue.process("DispatchCampaign", 1, handleDispatchCampaign);
-  
+      case "DispatchCampaign":
+        return handleDispatchCampaign(job);
 
-  //queueMonitor.process("VerifyQueueStatus", handleVerifyQueue);
+      default:
+        logger.warn(`[🚨] Job desconhecido na campaignQueue: ${job.name}`);
+        return null;
+    }
+  });
 
+  // 🧹 limpeza da fila
   async function cleanupCampaignQueue() {
     try {
-      await campaignQueue.clean(12 * 3600 * 1000, 'completed');
-      await campaignQueue.clean(24 * 3600 * 1000, 'failed');
-      
-      const jobs = await campaignQueue.getJobs(['waiting', 'active']);
+      await campaignQueue.clean(12 * 3600 * 1000, "completed");
+      await campaignQueue.clean(24 * 3600 * 1000, "failed");
+
+      const jobs = await campaignQueue.getJobs(["waiting", "active"]);
+
       for (const job of jobs) {
         if (Date.now() - job.timestamp > 24 * 3600 * 1000) {
           await job.remove();
         }
       }
     } catch (error) {
-      logger.error('[🚨] - Erro na limpeza da fila de campanhas:', error);
+      logger.error("[🚨] - Erro na limpeza da fila de campanhas:", error);
     }
   }
+
   setInterval(cleanupCampaignQueue, 6 * 3600 * 1000);
 
-  setInterval(async () => {
-    const jobCounts = await campaignQueue.getJobCounts();
-    const memoryUsage = process.memoryUsage();
-    
-    logger.info('[📌] - Status da fila de campanhas:', {
-      jobs: jobCounts,
-      memory: {
-        heapUsed: Math.round(memoryUsage.heapUsed / 1024 / 1024) + 'MB',
-        heapTotal: Math.round(memoryUsage.heapTotal / 1024 / 1024) + 'MB'
-      }
-    });
-  }, 5 * 60 * 1000);
-
-  campaignQueue.on('completed', (job) => {
-    logger.info(`[📌] -   Campanha ${job.id} completada em ${Date.now() - job.timestamp}ms`);
+  campaignQueue.on("completed", (job) => {
+    logger.info(`[📌] - Campanha ${job.id} completada em ${Date.now() - job.timestamp}ms`);
   });
 
+  // ⏱️ jobs recorrentes
   scheduleMonitor.add(
     "Verify",
     {},
